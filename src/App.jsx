@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout';
 import Dashboard from './pages/Dashboard';
@@ -23,18 +23,28 @@ import {
   updateAppSettings,
   savePackVariant,
   createNGOrder,
-  updateNGItemLoaded
+  updateNGItemLoaded,
+  closeNGOrderWithShortage,
+  adminDeleteNGOrder,
+  cleanupOldRecords
 } from './lib/dataService';
 
 export default function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const cleanupRanRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
       const res = await fetchAllData();
       setData(res);
       setError('');
+
+      // Run silent auto-cleanup once per session if enabled (default 60 days)
+      if (!cleanupRanRef.current && (res?.settings?.auto_cleanup_days ?? 60) > 0) {
+        cleanupRanRef.current = true;
+        cleanupOldRecords(res.settings.auto_cleanup_days).catch(() => {});
+      }
     } catch (err) {
       setError(err.message || 'Could not load database. Check your Supabase connection.');
     }
@@ -74,7 +84,6 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Dedicated Ultra-Simple Factory Floor Routes */}
         <Route
           path="/factory"
           element={
@@ -92,12 +101,12 @@ export default function App() {
             <FactoryNG
               data={data}
               onUpdateNGItemLoaded={updateNGItemLoaded}
+              onCloseNGShortage={closeNGOrderWithShortage}
               onRefresh={load}
             />
           }
         />
 
-        {/* Mobile-First Phone Entry Route for NG Local Nursery Orders */}
         <Route
           path="/ng-order"
           element={
@@ -105,7 +114,6 @@ export default function App() {
           }
         />
 
-        {/* Main Management Routes */}
         <Route
           path="*"
           element={
@@ -153,6 +161,8 @@ export default function App() {
                       onUpdateSettings={updateAppSettings}
                       onSaveVariant={savePackVariant}
                       onAdminDeletePO={adminDeletePO}
+                      onAdminDeleteNGOrder={adminDeleteNGOrder}
+                      onCleanupOldRecords={cleanupOldRecords}
                       onRefresh={load}
                     />
                   }

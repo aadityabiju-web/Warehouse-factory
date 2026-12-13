@@ -18,7 +18,8 @@ function buildInitialDemoState() {
       standard_lead_days: 7,
       buffer_hours: 24,
       daily_capacity_minutes: 2400,
-      payment_reminder_days: 11
+      payment_reminder_days: 11,
+      auto_cleanup_days: 60
     },
     partners: [
       { id: 'p-kyari', name: 'Kyari', code: 'KYARI', color_hex: '#02682F', payment_terms_days: 11, default_lead_days: 7 },
@@ -539,4 +540,82 @@ export async function updateNGItemLoaded(order, itemId, loadedQty) {
     .update({ status: nextStatus, updated_at: now })
     .eq('id', order.id);
   if (oErr) throw oErr;
+}
+
+export async function closeNGOrderWithShortage(order) {
+  const now = new Date().toISOString();
+  const totalOrdered = (order.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
+  const totalLoaded = (order.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+  const nextStatus = totalLoaded >= totalOrdered ? 'loaded' : 'dispatched_short';
+
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    state.ng_orders = (state.ng_orders || []).map((o) =>
+      o.id === order.id ? { ...o, status: nextStatus, dispatched_at: now, updated_at: now } : o
+    );
+    saveDemo(state);
+    return;
+  }
+
+  const { error } = await supabase
+    .from('ng_orders')
+    .update({ status: nextStatus, dispatched_at: now, updated_at: now })
+    .eq('id', order.id);
+  if (error) throw error;
+}
+
+export async function adminDeleteNGOrder(ngOrderId) {
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    state.ng_orders = (state.ng_orders || []).filter((o) => o.id !== ngOrderId);
+    saveDemo(state);
+    return;
+  }
+  const { error } = await supabase.from('ng_orders').delete().eq('id', ngOrderId);
+  if (error) throw error;
+}
+
+export async function cleanupOldRecords(retentionDays = 60) {
+  const days = Number(retentionDays);
+  if (!days || days <= 0) return { deletedPOs: 0, deletedNG: 0 };
+
+  const cutoff = new Date(Date.now() - days * 86400000).toISOString();
+  const cutoffDate = cutoff.slice(0, 10);
+
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    const beforePO = state.purchase_orders.length;
+    const beforeNG = (state.ng_orders || []).length;
+    state.purchase_orders = state.purchase_orders.filter(
+      (po) => !(po.status === 'dispatched' && (po.dispatched_at || po.po_date) < cutoffDate)
+    );
+    state.ng_orders = (state.ng_orders || []).filter(
+      (o) => !((o.status === 'loaded' || o.status === 'dispatched_short') && o.order_date < cutoffDate)
+    );
+    saveDemo(state);
+    return {
+      deletedPOs: beforePO - state.purchase_orders.length,
+      deletedNG: beforeNG - state.ng_orders.length
+    };
+  }
+
+  const [{ data: delPO }, { data: delNG }] = await Promise.all([
+    supabase
+      .from('purchase_orders')
+      .delete()
+      .eq('status', 'dispatched')
+      .lt('po_date', cutoffDate)
+      .select('id'),
+    supabase
+      .from('ng_orders')
+      .delete()
+      .in('status', ['loaded', 'dispatched_short'])
+      .lt('order_date', cutoffDate)
+      .select('id')
+  ]);
+
+  return {
+    deletedPOs: (delPO || []).length,
+    deletedNG: (delNG || []).length
+  };
 }

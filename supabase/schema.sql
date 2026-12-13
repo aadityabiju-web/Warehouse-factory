@@ -32,6 +32,7 @@ create table if not exists app_settings (
   buffer_hours integer not null default 24,
   daily_capacity_minutes integer not null default 2400,
   payment_reminder_days integer not null default 11,
+  auto_cleanup_days integer not null default 60,
   updated_at timestamptz not null default now()
 );
 
@@ -167,7 +168,8 @@ create table if not exists ng_orders (
   order_date date not null default current_date,
   vehicle_type text not null check (vehicle_type in ('Fast', 'Super')),
   nursery_note text default '',
-  status text not null default 'pending' check (status in ('pending', 'partial', 'loaded')),
+  status text not null default 'pending' check (status in ('pending', 'partial', 'loaded', 'dispatched_short')),
+  dispatched_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

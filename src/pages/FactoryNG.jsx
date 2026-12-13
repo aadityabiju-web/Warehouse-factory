@@ -1,9 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Truck, Check, RefreshCw, Package } from 'lucide-react';
+import { Truck, Check, RefreshCw, Package, AlertTriangle } from 'lucide-react';
 import PinModal from '../components/PinModal';
 
-export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
+export default function FactoryNG({
+  data,
+  onUpdateNGItemLoaded,
+  onCloseNGShortage,
+  onRefresh
+}) {
   const { ng_orders = [], settings } = data;
   const [selectedVehicle, setSelectedVehicle] = useState('Fast');
   const [draftQty, setDraftQty] = useState({});
@@ -13,13 +18,28 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
   const activeVehicleOrders = useMemo(
     () =>
       ng_orders
-        .filter((o) => o.vehicle_type === selectedVehicle && o.status !== 'loaded')
+        .filter(
+          (o) =>
+            o.vehicle_type === selectedVehicle &&
+            o.status !== 'loaded' &&
+            o.status !== 'dispatched_short'
+        )
         .sort((a, b) => new Date(a.order_date) - new Date(b.order_date)),
     [ng_orders, selectedVehicle]
   );
 
-  const fastCount = ng_orders.filter((o) => o.vehicle_type === 'Fast' && o.status !== 'loaded').length;
-  const superCount = ng_orders.filter((o) => o.vehicle_type === 'Super' && o.status !== 'loaded').length;
+  const fastCount = ng_orders.filter(
+    (o) =>
+      o.vehicle_type === 'Fast' &&
+      o.status !== 'loaded' &&
+      o.status !== 'dispatched_short'
+  ).length;
+  const superCount = ng_orders.filter(
+    (o) =>
+      o.vehicle_type === 'Super' &&
+      o.status !== 'loaded' &&
+      o.status !== 'dispatched_short'
+  ).length;
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -34,13 +54,16 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
     const act = pendingAction;
     setPendingAction(null);
     if (!act) return;
-    await onUpdateNGItemLoaded(act.order, act.itemId, act.loadedQty);
+    if (act.type === 'item') {
+      await onUpdateNGItemLoaded(act.order, act.itemId, act.loadedQty);
+    } else if (act.type === 'close_short') {
+      await onCloseNGShortage(act.order);
+    }
     await onRefresh();
   };
 
   return (
     <div className="min-h-screen bg-slate-100 pb-12">
-      {/* Ultra-Simple Header for Factory NG Loading */}
       <header className="sticky top-0 z-20 bg-slate-900 text-white shadow-md">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4">
           <div className="flex items-center gap-3">
@@ -71,7 +94,6 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
           </div>
         </div>
 
-        {/* Giant FAST vs SUPER Vehicle Switcher */}
         <div className="mx-auto grid max-w-4xl grid-cols-2 gap-3 px-4 pb-3">
           <button
             onClick={() => setSelectedVehicle('Fast')}
@@ -115,6 +137,8 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
           activeVehicleOrders.map((order) => {
             const totalOrdered = order.items.reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
             const totalLoaded = order.items.reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+            const hasShortage = totalLoaded < totalOrdered;
+
             return (
               <div
                 key={order.id}
@@ -201,6 +225,7 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
                             type="button"
                             onClick={() =>
                               setPendingAction({
+                                type: 'item',
                                 order,
                                 itemId: item.id,
                                 loadedQty: Number(currentInput) || 0
@@ -216,6 +241,23 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
                     );
                   })}
                 </div>
+
+                {/* Allow closing/dispatching vehicle even when loaded quantity is lower */}
+                <div className="border-t border-slate-200 bg-slate-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-xs font-semibold text-slate-600">
+                    {hasShortage
+                      ? `Vehicle taking fewer items (${totalOrdered - totalLoaded} short)? Tap below once loaded.`
+                      : 'All items saved.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPendingAction({ type: 'close_short', order })}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 px-5 py-3.5 text-base font-black text-slate-950 shadow active:scale-95 hover:bg-amber-400"
+                  >
+                    <AlertTriangle className="h-5 w-5" />
+                    VEHICLE LEFT (MARK SHORTAGE)
+                  </button>
+                </div>
               </div>
             );
           })
@@ -225,7 +267,11 @@ export default function FactoryNG({ data, onUpdateNGItemLoaded, onRefresh }) {
       <PinModal
         open={Boolean(pendingAction)}
         title="Factory Loading PIN"
-        subtitle={`Confirm ${pendingAction?.loadedQty ?? 0} loaded into ${selectedVehicle} vehicle`}
+        subtitle={
+          pendingAction?.type === 'close_short'
+            ? `Dispatch ${selectedVehicle} vehicle with recorded quantities`
+            : `Confirm ${pendingAction?.loadedQty ?? 0} loaded into ${selectedVehicle} vehicle`
+        }
         expectedPin={settings?.factory_pin || '4321'}
         onSuccess={handlePinSuccess}
         onClose={() => setPendingAction(null)}

@@ -8,15 +8,18 @@ import {
   ChevronRight,
   BarChart3,
   Copy,
-  Check
+  Check,
+  AlertTriangle,
+  FileSpreadsheet
 } from 'lucide-react';
 import {
   buildMonthlyProductionLog,
   getCompletionGradientStyle
 } from '../lib/ngProducts';
+import { exportMonthlyExcel } from '../lib/excelExport';
 
 export default function NGDashboard({ data }) {
-  const { ng_orders = [], purchase_orders = [] } = data;
+  const { ng_orders = [], purchase_orders = [], partners = [] } = data;
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
@@ -28,6 +31,16 @@ export default function NGDashboard({ data }) {
   );
   const superOrders = useMemo(
     () => ng_orders.filter((o) => o.vehicle_type === 'Super'),
+    [ng_orders]
+  );
+
+  const shortageCount = useMemo(
+    () =>
+      ng_orders.filter((o) => {
+        const ord = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
+        const ld = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+        return o.status === 'dispatched_short' || (o.status === 'partial' && ld < ord);
+      }).length,
     [ng_orders]
   );
 
@@ -70,6 +83,17 @@ export default function NGDashboard({ data }) {
     } else setMonth((m) => m + 1);
   };
 
+  const handleDownloadExcel = () => {
+    exportMonthlyExcel({
+      year,
+      monthIndex: month,
+      monthlyDays,
+      ngOrders: ng_orders,
+      purchaseOrders: purchase_orders,
+      partners
+    });
+  };
+
   const renderVehicleColumn = (title, accentCls, orders) => (
     <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
       <div className={`flex items-center justify-between px-5 py-3.5 text-white ${accentCls}`}>
@@ -91,11 +115,12 @@ export default function NGDashboard({ data }) {
           orders.map((o) => {
             const ordSum = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
             const ldSum = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+            const shortage = Math.max(0, ordSum - ldSum);
             const pct = ordSum > 0 ? Math.min(100, Math.round((ldSum / ordSum) * 100)) : 0;
 
             return (
               <div key={o.id} className="pt-3 first:pt-0 space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-bold text-slate-900">{o.order_code}</span>
                     <span className="ml-2 text-xs text-slate-500">{o.order_date}</span>
@@ -103,41 +128,60 @@ export default function NGDashboard({ data }) {
                       <div className="text-xs text-slate-500">Route: {o.nursery_note}</div>
                     )}
                   </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                      o.status === 'loaded'
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : o.status === 'partial'
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {ldSum} / {ordSum} ({pct}%)
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {o.status === 'dispatched_short' && shortage > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-800">
+                        <AlertTriangle className="h-3 w-3" /> Shortage: -{shortage}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                        o.status === 'loaded'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : o.status === 'dispatched_short'
+                          ? 'bg-amber-100 text-amber-900'
+                          : o.status === 'partial'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                    >
+                      {ldSum} / {ordSum} ({pct}%)
+                    </span>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  {(o.items || []).map((it) => (
-                    <div
-                      key={it.id}
-                      className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs border border-slate-200/70"
-                    >
-                      <span className="font-semibold text-slate-800 truncate pr-2">
-                        {it.product_name}
-                      </span>
-                      <span
-                        className={`font-extrabold whitespace-nowrap ${
-                          it.loaded_qty >= it.ordered_qty
-                            ? 'text-emerald-700'
-                            : it.loaded_qty > 0
-                            ? 'text-amber-700'
-                            : 'text-slate-600'
+                  {(o.items || []).map((it) => {
+                    const itemShort = Math.max(0, (Number(it.ordered_qty) || 0) - (Number(it.loaded_qty) || 0));
+                    return (
+                      <div
+                        key={it.id}
+                        className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs border ${
+                          o.status === 'dispatched_short' && itemShort > 0
+                            ? 'bg-red-50/70 border-red-200'
+                            : 'bg-slate-50 border-slate-200/70'
                         }`}
                       >
-                        {it.loaded_qty}/{it.ordered_qty}
-                      </span>
-                    </div>
-                  ))}
+                        <span className="font-semibold text-slate-800 truncate pr-2">
+                          {it.product_name}
+                        </span>
+                        <span
+                          className={`font-extrabold whitespace-nowrap ${
+                            it.loaded_qty >= it.ordered_qty
+                              ? 'text-emerald-700'
+                              : o.status === 'dispatched_short'
+                              ? 'text-red-700'
+                              : it.loaded_qty > 0
+                              ? 'text-amber-700'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {it.loaded_qty}/{it.ordered_qty}
+                          {o.status === 'dispatched_short' && itemShort > 0 ? ` (-${itemShort})` : ''}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -149,7 +193,24 @@ export default function NGDashboard({ data }) {
 
   return (
     <div className="space-y-6">
-      {/* Header & Quick Phone / Factory Links */}
+      {shortageCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
+            <span>
+              <strong>{shortageCount} NG Vehicle Shipment(s)</strong> went out with a shortage
+              (loaded quantity lower than requested). Check red badges below, or delete in Settings.
+            </span>
+          </div>
+          <Link
+            to="/settings"
+            className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+          >
+            Manage / Delete in Admin
+          </Link>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900">
@@ -187,13 +248,11 @@ export default function NGDashboard({ data }) {
         </div>
       </div>
 
-      {/* Live Fast vs Super Vehicle Cards */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {renderVehicleColumn('Fast Vehicle', 'bg-sky-600', fastOrders)}
         {renderVehicleColumn('Super Vehicle', 'bg-brand-600', superOrders)}
       </div>
 
-      {/* Monthly Demand & Task Completion Gradient Tracker */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -209,26 +268,35 @@ export default function NGDashboard({ data }) {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={prevMonth}
-              className="rounded-lg border border-slate-200 bg-white p-2 hover:bg-slate-100"
+              type="button"
+              onClick={handleDownloadExcel}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <FileSpreadsheet className="h-4 w-4" />
+              Download Excel (.xlsx)
             </button>
-            <span className="min-w-[140px] text-center text-sm font-bold text-slate-900">
-              {monthLabel}
-            </span>
-            <button
-              onClick={nextMonth}
-              className="rounded-lg border border-slate-200 bg-white p-2 hover:bg-slate-100"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={prevMonth}
+                className="rounded-lg border border-slate-200 bg-white p-2 hover:bg-slate-100"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <span className="min-w-[130px] text-center text-sm font-bold text-slate-900">
+                {monthLabel}
+              </span>
+              <button
+                onClick={nextMonth}
+                className="rounded-lg border border-slate-200 bg-white p-2 hover:bg-slate-100"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Monthly Totals Strip */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
             <div className="text-[11px] font-bold uppercase text-slate-500">Total Load Given</div>
@@ -254,7 +322,6 @@ export default function NGDashboard({ data }) {
           </div>
         </div>
 
-        {/* Visual Color Gradient Grid (1–31 Days) */}
         <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
           {monthlyDays.map((d) => {
             const style = getCompletionGradientStyle(d.completionPct, d.demandRatio);
@@ -282,7 +349,6 @@ export default function NGDashboard({ data }) {
           })}
         </div>
 
-        {/* Active Days Breakdown Table */}
         <div className="overflow-x-auto border-t pt-4">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 text-slate-500 uppercase">
