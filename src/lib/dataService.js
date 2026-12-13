@@ -113,6 +113,20 @@ function buildInitialDemoState() {
     ],
     payments: [
       { id: 'pay-demo-1', partner_id: 'p-tb', payment_date: dateOnly(-4), amount: 50000, reference_note: 'NEFT partial lump-sum transfer' }
+    ],
+    ng_orders: [
+      {
+        id: 'ng-demo-1',
+        order_code: `NG-${dateOnly(0).replace(/-/g, '')}-F01`,
+        order_date: dateOnly(0),
+        vehicle_type: 'Fast',
+        nursery_note: 'Sarjapur Nursery Route',
+        status: 'partial',
+        items: [
+          { id: 'ngi-1', ng_order_id: 'ng-demo-1', product_name: '1kg Manure (30pcs)', ordered_qty: 20, loaded_qty: 20, loaded_at: iso(0), pin_verified: true },
+          { id: 'ngi-2', ng_order_id: 'ng-demo-1', product_name: '10kg Cocopeat', ordered_qty: 30, loaded_qty: 15, loaded_at: iso(0), pin_verified: true }
+        ]
+      }
     ]
   };
 }
@@ -169,12 +183,32 @@ export async function fetchAllData() {
     items: itemsByPo[po.id] || []
   }));
 
+  // Fetch NG orders gracefully (won't break dashboard if ng_upgrade.sql isn't run yet)
+  let ng_orders = [];
+  try {
+    const [{ data: ngOrd, error: ngErr }, { data: ngItems, error: ngiErr }] = await Promise.all([
+      supabase.from('ng_orders').select('*').order('order_date', { ascending: false }).order('created_at', { ascending: false }),
+      supabase.from('ng_order_items').select('*')
+    ]);
+    if (!ngErr && !ngiErr) {
+      const ngItemsByOrd = {};
+      for (const it of ngItems || []) {
+        if (!ngItemsByOrd[it.ng_order_id]) ngItemsByOrd[it.ng_order_id] = [];
+        ngItemsByOrd[it.ng_order_id].push(it);
+      }
+      ng_orders = (ngOrd || []).map((o) => ({ ...o, items: ngItemsByOrd[o.id] || [] }));
+    }
+  } catch {
+    ng_orders = [];
+  }
+
   return {
     settings: settingsData,
     partners: partners || [],
     pack_variants: pack_variants || [],
     purchase_orders,
-    payments: payments || []
+    payments: payments || [],
+    ng_orders
   };
 }
 
@@ -426,4 +460,83 @@ export async function savePackVariant(variant) {
     });
     if (error) throw error;
   }
+}
+
+export async function createNGOrder(orderPayload, itemsPayload) {
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    if (!state.ng_orders) state.ng_orders = [];
+    const id = `ng-${Date.now()}`;
+    const newOrder = {
+      id,
+      ...orderPayload,
+      created_at: new Date().toISOString(),
+      items: itemsPayload.map((it, idx) => ({
+        id: `ngi-${Date.now()}-${idx}`,
+        ng_order_id: id,
+        ...it,
+        loaded_qty: 0,
+        loaded_at: null,
+        pin_verified: false
+      }))
+    };
+    state.ng_orders.unshift(newOrder);
+    saveDemo(state);
+    return newOrder;
+  }
+
+  const { data: ord, error: ordErr } = await supabase
+    .from('ng_orders')
+    .insert(orderPayload)
+    .select()
+    .single();
+  if (ordErr) throw ordErr;
+
+  const rows = itemsPayload.map((it) => ({
+    ng_order_id: ord.id,
+    product_name: it.product_name,
+    ordered_qty: Number(it.ordered_qty) || 0,
+    loaded_qty: 0
+  }));
+
+  const { data: insertedItems, error: iErr } = await supabase
+    .from('ng_order_items')
+    .insert(rows)
+    .select();
+  if (iErr) throw iErr;
+
+  return { ...ord, items: insertedItems || [] };
+}
+
+export async function updateNGItemLoaded(order, itemId, loadedQty) {
+  const now = new Date().toISOString();
+  const nextItems = (order.items || []).map((it) =>
+    it.id === itemId
+      ? { ...it, loaded_qty: Number(loadedQty) || 0, loaded_at: now, pin_verified: true }
+      : it
+  );
+  const allLoaded = nextItems.every((it) => Number(it.loaded_qty) >= Number(it.ordered_qty));
+  const anyLoaded = nextItems.some((it) => Number(it.loaded_qty) > 0);
+  const nextStatus = allLoaded ? 'loaded' : anyLoaded ? 'partial' : 'pending';
+
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    state.ng_orders = (state.ng_orders || []).map((o) =>
+      o.id === order.id ? { ...o, status: nextStatus, updated_at: now, items: nextItems } : o
+    );
+    saveDemo(state);
+    return;
+  }
+
+  const { error: iErr } = await supabase
+    .from('ng_order_items')
+    .update({ loaded_qty: Number(loadedQty) || 0, loaded_at: now, pin_verified: true })
+    .eq('id', itemId);
+  if (iErr) throw iErr;
+
+  const { error: oErr } = await supabase
+    .from('ng_orders')
+    .update({ status: nextStatus, updated_at: now })
+    .eq('id', order.id);
+  if (oErr) throw oErr;
 }

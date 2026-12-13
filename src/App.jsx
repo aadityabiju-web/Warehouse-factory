@@ -5,6 +5,9 @@ import Dashboard from './pages/Dashboard';
 import UploadPO from './pages/UploadPO';
 import CalendarView from './pages/CalendarView';
 import FactoryFloor from './pages/FactoryFloor';
+import FactoryNG from './pages/FactoryNG';
+import NGDashboard from './pages/NGDashboard';
+import NGOrderPhone from './pages/NGOrderPhone';
 import PaymentsLedger from './pages/PaymentsLedger';
 import SettingsAdmin from './pages/SettingsAdmin';
 import {
@@ -18,7 +21,9 @@ import {
   adminDeletePO,
   recordPayment,
   updateAppSettings,
-  savePackVariant
+  savePackVariant,
+  createNGOrder,
+  updateNGItemLoaded
 } from './lib/dataService';
 
 export default function App() {
@@ -37,7 +42,6 @@ export default function App() {
 
   useEffect(() => {
     load();
-    // Auto-refresh every 30 seconds so factory ticks appear live on the dashboard
     const timer = setInterval(load, 30000);
     return () => clearInterval(timer);
   }, [load]);
@@ -70,7 +74,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {/* Dedicated Ultra-Simple Factory Floor Route */}
+        {/* Dedicated Ultra-Simple Factory Floor Routes */}
         <Route
           path="/factory"
           element={
@@ -82,8 +86,26 @@ export default function App() {
             />
           }
         />
+        <Route
+          path="/factory/ng"
+          element={
+            <FactoryNG
+              data={data}
+              onUpdateNGItemLoaded={updateNGItemLoaded}
+              onRefresh={load}
+            />
+          }
+        />
 
-        {/* Management Routes */}
+        {/* Mobile-First Phone Entry Route for NG Local Nursery Orders */}
+        <Route
+          path="/ng-order"
+          element={
+            <NGOrderPhone onCreateNGOrder={createNGOrder} onRefresh={load} />
+          }
+        />
+
+        {/* Main Management Routes */}
         <Route
           path="*"
           element={
@@ -100,6 +122,7 @@ export default function App() {
                     />
                   }
                 />
+                <Route path="/ng" element={<NGDashboard data={data} />} />
                 <Route
                   path="/upload"
                   element={

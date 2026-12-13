@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Package, RefreshCw, Layers, ClipboardList } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, Package, RefreshCw, Layers, ClipboardList, Truck } from 'lucide-react';
 import PinModal from '../components/PinModal';
 import { buildDailyPackingTally } from '../lib/scheduling';
 
@@ -67,13 +68,22 @@ export default function FactoryFloor({
             </div>
           </div>
 
-          <button
-            onClick={handleManualRefresh}
-            className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-4 py-3 text-sm font-bold text-white active:scale-95 hover:bg-white/25"
-          >
-            <RefreshCw className={`h-5 w-5 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/factory/ng"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2.5 text-sm font-black text-slate-900 shadow active:scale-95"
+            >
+              <Truck className="h-4 w-4" />
+              <span>NG Vehicles</span>
+            </Link>
+            <button
+              onClick={handleManualRefresh}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2.5 text-sm font-bold text-white active:scale-95 hover:bg-white/25"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          </div>
         </div>
 
         {/* Giant 2-Tab Switcher */}

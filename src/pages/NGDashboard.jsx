@@ -1,0 +1,335 @@
+import React, { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Truck,
+  Smartphone,
+  Factory,
+  ChevronLeft,
+  ChevronRight,
+  BarChart3,
+  Copy,
+  Check
+} from 'lucide-react';
+import {
+  buildMonthlyProductionLog,
+  getCompletionGradientStyle
+} from '../lib/ngProducts';
+
+export default function NGDashboard({ data }) {
+  const { ng_orders = [], purchase_orders = [] } = data;
+  const now = new Date();
+  const [year, setYear] = useState(now.getFullYear());
+  const [month, setMonth] = useState(now.getMonth());
+  const [copiedKey, setCopiedKey] = useState('');
+
+  const fastOrders = useMemo(
+    () => ng_orders.filter((o) => o.vehicle_type === 'Fast'),
+    [ng_orders]
+  );
+  const superOrders = useMemo(
+    () => ng_orders.filter((o) => o.vehicle_type === 'Super'),
+    [ng_orders]
+  );
+
+  const monthlyDays = useMemo(
+    () => buildMonthlyProductionLog(year, month, ng_orders, purchase_orders),
+    [year, month, ng_orders, purchase_orders]
+  );
+
+  const monthTotals = useMemo(() => {
+    const given = monthlyDays.reduce((s, d) => s + d.totalGiven, 0);
+    const made = monthlyDays.reduce((s, d) => s + d.totalMade, 0);
+    const ngGiven = monthlyDays.reduce((s, d) => s + d.ngOrdered, 0);
+    const ngMade = monthlyDays.reduce((s, d) => s + d.ngLoaded, 0);
+    const pct = given > 0 ? Math.min(100, Math.round((made / given) * 100)) : 0;
+    return { given, made, ngGiven, ngMade, pct };
+  }, [monthlyDays]);
+
+  const monthLabel = new Date(year, month, 1).toLocaleString('en-IN', {
+    month: 'long',
+    year: 'numeric'
+  });
+
+  const copyLink = (path, key) => {
+    const url = `${window.location.origin}${path}`;
+    navigator.clipboard?.writeText(url);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(''), 1800);
+  };
+
+  const prevMonth = () => {
+    if (month === 0) {
+      setMonth(11);
+      setYear((y) => y - 1);
+    } else setMonth((m) => m - 1);
+  };
+  const nextMonth = () => {
+    if (month === 11) {
+      setMonth(0);
+      setYear((y) => y + 1);
+    } else setMonth((m) => m + 1);
+  };
+
+  const renderVehicleColumn = (title, accentCls, orders) => (
+    <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+      <div className={`flex items-center justify-between px-5 py-3.5 text-white ${accentCls}`}>
+        <div className="flex items-center gap-2 font-bold">
+          <Truck className="h-5 w-5" />
+          <span>{title}</span>
+        </div>
+        <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-xs font-bold">
+          {orders.length} order(s)
+        </span>
+      </div>
+
+      <div className="divide-y divide-slate-100 p-4 space-y-3 max-h-[420px] overflow-y-auto">
+        {orders.length === 0 ? (
+          <p className="py-8 text-center text-sm text-slate-400">
+            No orders for {title} yet. Use the Phone Order page to add one.
+          </p>
+        ) : (
+          orders.map((o) => {
+            const ordSum = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
+            const ldSum = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+            const pct = ordSum > 0 ? Math.min(100, Math.round((ldSum / ordSum) * 100)) : 0;
+
+            return (
+              <div key={o.id} className="pt-3 first:pt-0 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <span className="font-bold text-slate-900">{o.order_code}</span>
+                    <span className="ml-2 text-xs text-slate-500">{o.order_date}</span>
+                    {o.nursery_note && (
+                      <div className="text-xs text-slate-500">Route: {o.nursery_note}</div>
+                    )}
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                      o.status === 'loaded'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : o.status === 'partial'
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    {ldSum} / {ordSum} ({pct}%)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {(o.items || []).map((it) => (
+                    <div
+                      key={it.id}
+                      className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs border border-slate-200/70"
+                    >
+                      <span className="font-semibold text-slate-800 truncate pr-2">
+                        {it.product_name}
+                      </span>
+                      <span
+                        className={`font-extrabold whitespace-nowrap ${
+                          it.loaded_qty >= it.ordered_qty
+                            ? 'text-emerald-700'
+                            : it.loaded_qty > 0
+                            ? 'text-amber-700'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {it.loaded_qty}/{it.ordered_qty}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Quick Phone / Factory Links */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900">
+            NG Local Nursery Vehicles & Monthly Output
+          </h2>
+          <p className="text-sm text-slate-500">
+            Track Fast & Super vehicle loads live from the factory floor + monthly demand vs.
+            completion history.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/ng-order"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-brand-700"
+          >
+            <Smartphone className="h-4 w-4" /> Phone Order Form
+          </Link>
+          <button
+            type="button"
+            onClick={() => copyLink('/ng-order', 'phone')}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            {copiedKey === 'phone' ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            Copy Phone Link
+          </button>
+          <Link
+            to="/factory/ng"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-slate-800"
+          >
+            <Factory className="h-4 w-4" /> Factory NG Screen
+          </Link>
+        </div>
+      </div>
+
+      {/* Live Fast vs Super Vehicle Cards */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {renderVehicleColumn('Fast Vehicle', 'bg-sky-600', fastOrders)}
+        {renderVehicleColumn('Super Vehicle', 'bg-brand-600', superOrders)}
+      </div>
+
+      {/* Monthly Demand & Task Completion Gradient Tracker */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <BarChart3 className="h-5 w-5 text-brand-600" />
+              Monthly Load Given vs. Quantity Made ({monthLabel})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Color shifts from <strong className="text-red-600">Red (0%)</strong> →{' '}
+              <strong className="text-amber-600">Amber (50%)</strong> →{' '}
+              <strong className="text-emerald-700">Green (100% done)</strong>; deeper shade = higher
+              daily demand.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={prevMonth}
+              className="rounded-lg border border-slate-200 bg-white p-2 hover:bg-slate-100"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <span className="min-w-[140px] text-center text-sm font-bold text-slate-900">
+              {monthLabel}
+            </span>
+            <button
+              onClick={nextMonth}
+              className="rounded-lg border border-slate-200 bg-white p-2 hover:bg-slate-100"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Monthly Totals Strip */}
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-[11px] font-bold uppercase text-slate-500">Total Load Given</div>
+            <div className="mt-1 text-2xl font-black text-slate-900">
+              {monthTotals.given.toLocaleString('en-IN')}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-[11px] font-bold uppercase text-slate-500">Total Made / Loaded</div>
+            <div className="mt-1 text-2xl font-black text-brand-700">
+              {monthTotals.made.toLocaleString('en-IN')}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-[11px] font-bold uppercase text-slate-500">NG Vehicles (Loaded/Ord)</div>
+            <div className="mt-1 text-2xl font-black text-sky-700">
+              {monthTotals.ngMade} / {monthTotals.ngGiven}
+            </div>
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <div className="text-[11px] font-bold uppercase text-slate-500">Month Completion</div>
+            <div className="mt-1 text-2xl font-black text-emerald-700">{monthTotals.pct}%</div>
+          </div>
+        </div>
+
+        {/* Visual Color Gradient Grid (1–31 Days) */}
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+          {monthlyDays.map((d) => {
+            const style = getCompletionGradientStyle(d.completionPct, d.demandRatio);
+            return (
+              <div
+                key={d.dateKey}
+                style={style}
+                className="rounded-xl border p-2.5 transition"
+                title={`${d.dateKey}: Given ${d.totalGiven}, Made ${d.totalMade}`}
+              >
+                <div className="flex items-center justify-between text-xs font-extrabold">
+                  <span>{d.day}</span>
+                  <span>{d.completionPct !== null ? `${d.completionPct}%` : '—'}</span>
+                </div>
+                {d.totalGiven > 0 || d.totalMade > 0 ? (
+                  <div className="mt-1.5 text-[11px] font-bold leading-tight">
+                    <div>In: {d.totalGiven}</div>
+                    <div>Done: {d.totalMade}</div>
+                  </div>
+                ) : (
+                  <div className="mt-1.5 text-[10px] opacity-60">No load</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Active Days Breakdown Table */}
+        <div className="overflow-x-auto border-t pt-4">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 text-slate-500 uppercase">
+              <tr>
+                <th className="px-3 py-2 font-semibold">Date</th>
+                <th className="px-3 py-2 font-semibold text-right">Fast (Loaded/Ord)</th>
+                <th className="px-3 py-2 font-semibold text-right">Super (Loaded/Ord)</th>
+                <th className="px-3 py-2 font-semibold text-right">White-Label (Done/Given)</th>
+                <th className="px-3 py-2 font-semibold text-right">Total Completion</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {monthlyDays
+                .filter((d) => d.totalGiven > 0 || d.totalMade > 0)
+                .map((d) => (
+                  <tr key={d.dateKey} className="hover:bg-slate-50">
+                    <td className="px-3 py-2 font-bold text-slate-900">{d.dateKey}</td>
+                    <td className="px-3 py-2 text-right font-semibold text-sky-700">
+                      {d.fastLoaded} / {d.fastOrdered}
+                    </td>
+                    <td className="px-3 py-2 text-right font-semibold text-brand-700">
+                      {d.superLoaded} / {d.superOrdered}
+                    </td>
+                    <td className="px-3 py-2 text-right font-semibold text-slate-700">
+                      {d.wlMade} / {d.wlGiven}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <span
+                        style={getCompletionGradientStyle(d.completionPct, d.demandRatio)}
+                        className="inline-block rounded-full border px-2.5 py-0.5 font-extrabold"
+                      >
+                        {d.totalMade} / {d.totalGiven} ({d.completionPct}%)
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              {monthlyDays.every((d) => d.totalGiven === 0 && d.totalMade === 0) && (
+                <tr>
+                  <td colSpan={5} className="px-3 py-6 text-center text-slate-400">
+                    No loads recorded in {monthLabel} yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

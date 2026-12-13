@@ -3,6 +3,7 @@ import { NavLink, Link } from 'react-router-dom';
 import {
   LayoutDashboard,
   FileUp,
+  Truck,
   CalendarDays,
   IndianRupee,
   Settings,
@@ -13,6 +14,7 @@ import { isSupabaseConfigured } from '../lib/supabase';
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
+  { to: '/ng', label: 'NG', icon: Truck },
   { to: '/upload', label: 'Upload PO', icon: FileUp },
   { to: '/calendar', label: 'Calendar', icon: CalendarDays },
   { to: '/payments', label: 'Payments', icon: IndianRupee },
@@ -41,7 +43,7 @@ export default function Layout({ children }) {
               <h1 className="text-base font-bold text-slate-900 leading-tight">
                 Warehouse PO Hub
               </h1>
-              <p className="text-[11px] text-slate-500">White-Label Packaging & Dispatch</p>
+              <p className="text-[11px] text-slate-500">White-Label & NG Dispatch</p>
             </div>
           </div>
 
