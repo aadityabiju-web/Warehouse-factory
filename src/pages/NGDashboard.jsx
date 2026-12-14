@@ -10,7 +10,8 @@ import {
   Copy,
   Check,
   AlertTriangle,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Eraser
 } from 'lucide-react';
 import {
   buildMonthlyProductionLog,
@@ -18,31 +19,70 @@ import {
 } from '../lib/ngProducts';
 import { exportMonthlyExcel } from '../lib/excelExport';
 
+const CLEARED_BOARD_KEY = 'ng_cleared_board_ids_v1';
+
+function loadClearedIds() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(CLEARED_BOARD_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
+
+// Auto-reset threshold: 2:00 AM local time today
+function getToday2AMTimestamp() {
+  const now = new Date();
+  const cutoff = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 2, 0, 0, 0);
+  if (now < cutoff) {
+    cutoff.setDate(cutoff.getDate() - 1);
+  }
+  return cutoff.getTime();
+}
+
 export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
   const { ng_orders = [], purchase_orders = [], partners = [] } = data;
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [copiedKey, setCopiedKey] = useState('');
+  const [clearedIds, setClearedIds] = useState(() => loadClearedIds());
+
+  const cutoff2AM = getToday2AMTimestamp();
+
+  // Live board shows: all unresolved orders + today's (post-2AM) completed orders not manually cleared
+  const visibleBoardOrders = useMemo(() => {
+    return ng_orders.filter((o) => {
+      const isDone = o.status === 'loaded' || o.status === 'dispatched_short';
+      if (!isDone) return true;
+      if (clearedIds.has(o.id)) return false;
+      const ts = new Date(o.dispatched_at || o.updated_at || o.created_at || o.order_date).getTime();
+      return ts >= cutoff2AM;
+    });
+  }, [ng_orders, clearedIds, cutoff2AM]);
 
   const fastOrders = useMemo(
-    () => ng_orders.filter((o) => o.vehicle_type === 'Fast'),
-    [ng_orders]
+    () => visibleBoardOrders.filter((o) => o.vehicle_type === 'Fast'),
+    [visibleBoardOrders]
   );
   const superOrders = useMemo(
-    () => ng_orders.filter((o) => o.vehicle_type === 'Super'),
-    [ng_orders]
+    () => visibleBoardOrders.filter((o) => o.vehicle_type === 'Super'),
+    [visibleBoardOrders]
   );
 
-  const shortageCount = useMemo(
-    () =>
-      ng_orders.filter((o) => {
-        const ord = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
-        const ld = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
-        return o.status === 'dispatched_short' || (o.status === 'partial' && ld < ord);
-      }).length,
-    [ng_orders]
-  );
+  const completedOnBoardCount = visibleBoardOrders.filter(
+    (o) => o.status === 'loaded' || o.status === 'dispatched_short'
+  ).length;
+
+  const handleClearCompletedBoard = () => {
+    const next = new Set(clearedIds);
+    for (const o of visibleBoardOrders) {
+      if (o.status === 'loaded' || o.status === 'dispatched_short') {
+        next.add(o.id);
+      }
+    }
+    setClearedIds(next);
+    localStorage.setItem(CLEARED_BOARD_KEY, JSON.stringify([...next]));
+  };
 
   const monthlyDays = useMemo(
     () => buildMonthlyProductionLog(year, month, ng_orders, purchase_orders),
@@ -106,10 +146,10 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
         </span>
       </div>
 
-      <div className="divide-y divide-slate-100 p-4 space-y-3 max-h-[420px] overflow-y-auto">
+      <div className="divide-y divide-slate-100 p-4 space-y-3 max-h-[460px] overflow-y-auto">
         {orders.length === 0 ? (
           <p className="py-8 text-center text-sm text-slate-400">
-            No orders for {title} yet. Use the Phone Order page to add one.
+            No active orders for {title} right now.
           </p>
         ) : (
           orders.map((o) => {
@@ -117,6 +157,8 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
             const ldSum = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
             const shortage = Math.max(0, ordSum - ldSum);
             const pct = ordSum > 0 ? Math.min(100, Math.round((ldSum / ordSum) * 100)) : 0;
+            const canAcceptShortage =
+              shortage > 0 && o.status !== 'dispatched_short' && o.status !== 'loaded';
 
             return (
               <div key={o.id} className="pt-3 first:pt-0 space-y-2">
@@ -128,10 +170,10 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                       <div className="text-xs text-slate-500">Route: {o.nursery_note}</div>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    {(o.status === 'dispatched_short' || o.status === 'shortage_pending') && shortage > 0 && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-800">
-                        <AlertTriangle className="h-3 w-3" /> Shortage: -{shortage}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {shortage > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                        <AlertTriangle className="h-3 w-3" /> Short: -{shortage}
                       </span>
                     )}
                     <span
@@ -139,9 +181,9 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                         o.status === 'loaded'
                           ? 'bg-emerald-100 text-emerald-800'
                           : o.status === 'dispatched_short'
-                          ? 'bg-amber-100 text-amber-900'
-                          : o.status === 'partial'
-                          ? 'bg-amber-100 text-amber-800'
+                          ? 'bg-red-100 text-red-800'
+                          : o.status === 'shortage_pending' || o.status === 'partial'
+                          ? 'bg-yellow-200 text-slate-950'
                           : 'bg-slate-100 text-slate-700'
                       }`}
                     >
@@ -152,13 +194,18 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
 
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   {(o.items || []).map((it) => {
-                    const itemShort = Math.max(0, (Number(it.ordered_qty) || 0) - (Number(it.loaded_qty) || 0));
+                    const itemShort = Math.max(
+                      0,
+                      (Number(it.ordered_qty) || 0) - (Number(it.loaded_qty) || 0)
+                    );
                     return (
                       <div
                         key={it.id}
                         className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs border ${
-                          (o.status === 'dispatched_short' || o.status === 'shortage_pending') && itemShort > 0
-                            ? 'bg-red-50/70 border-red-200'
+                          itemShort > 0 && it.loaded_qty > 0
+                            ? 'bg-yellow-50 border-yellow-300'
+                            : it.loaded_qty >= it.ordered_qty
+                            ? 'bg-green-50 border-green-200'
                             : 'bg-slate-50 border-slate-200/70'
                         }`}
                       >
@@ -168,21 +215,39 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                         <span
                           className={`font-extrabold whitespace-nowrap ${
                             it.loaded_qty >= it.ordered_qty
-                              ? 'text-emerald-700'
-                              : (o.status === 'dispatched_short' || o.status === 'shortage_pending')
-                              ? 'text-red-700'
+                              ? 'text-green-700'
                               : it.loaded_qty > 0
                               ? 'text-amber-700'
                               : 'text-slate-600'
                           }`}
                         >
                           {it.loaded_qty}/{it.ordered_qty}
-                          {(o.status === 'dispatched_short' || o.status === 'shortage_pending') && itemShort > 0 ? ` (-${itemShort})` : ''}
+                          {itemShort > 0 && (o.status === 'dispatched_short' || o.status === 'shortage_pending')
+                            ? ` (-${itemShort})`
+                            : ''}
                         </span>
                       </div>
                     );
                   })}
                 </div>
+
+                {canAcceptShortage && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-yellow-300 bg-yellow-50 px-3 py-2">
+                    <span className="text-xs font-bold text-slate-800">
+                      {shortage} unit(s) short — accept to clear from Factory?
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onAcceptNGShortage(o);
+                        await onRefresh();
+                      }}
+                      className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-slate-950 shadow-sm hover:bg-amber-400"
+                    >
+                      Accept Shortage & Clear
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })
@@ -193,39 +258,41 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
 
   return (
     <div className="space-y-6">
-      {ng_orders.filter((o) => o.status === 'shortage_pending').map((o) => {
-        const ord = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
-        const ld = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
-        const shortQty = Math.max(0, ord - ld);
-        return (
-          <div
-            key={o.id}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-yellow-400 bg-yellow-50 px-4 py-3.5 text-sm text-slate-900 shadow-sm"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-extrabold text-slate-950">
-                  Shortage Warning: {o.order_code} ({o.vehicle_type} Vehicle) — {shortQty} unit(s) short
-                </div>
-                <div className="text-xs text-slate-700 mt-0.5">
-                  Loaded {ld} of {ord}. Accept this shortage to clear the order from the factory screen.
+      {ng_orders
+        .filter((o) => o.status === 'shortage_pending')
+        .map((o) => {
+          const ord = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
+          const ld = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+          const shortQty = Math.max(0, ord - ld);
+          return (
+            <div
+              key={o.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-yellow-400 bg-yellow-50 px-4 py-3.5 text-sm text-slate-900 shadow-sm"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold text-slate-950">
+                    Shortage Warning: {o.order_code} ({o.vehicle_type} Vehicle) — {shortQty} unit(s) short
+                  </div>
+                  <div className="text-xs text-slate-700 mt-0.5">
+                    Loaded {ld} of {ord}. Accept this shortage to clear the order from the factory screen.
+                  </div>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await onAcceptNGShortage(o);
+                  await onRefresh();
+                }}
+                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-slate-950 shadow hover:bg-amber-400"
+              >
+                Accept Shortage & Clear Factory
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                await onAcceptNGShortage(o);
-                await onRefresh();
-              }}
-              className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-slate-950 shadow hover:bg-amber-400"
-            >
-              Accept Shortage & Clear Factory
-            </button>
-          </div>
-        );
-      })}
+          );
+        })}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -233,12 +300,22 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
             NG Local Nursery Vehicles & Monthly Output
           </h2>
           <p className="text-sm text-slate-500">
-            Track Fast & Super vehicle loads live from the factory floor + monthly demand vs.
-            completion history.
+            Live board resets completed loads daily at 2:00 AM (monthly totals stay saved below).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {completedOnBoardCount > 0 && (
+            <button
+              type="button"
+              onClick={handleClearCompletedBoard}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              title="Clears completed loads from the Fast/Super cards while keeping Monthly history"
+            >
+              <Eraser className="h-4 w-4 text-slate-500" />
+              Clear Completed ({completedOnBoardCount})
+            </button>
+          )}
           <Link
             to="/ng-order"
             className="inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-brand-700"
