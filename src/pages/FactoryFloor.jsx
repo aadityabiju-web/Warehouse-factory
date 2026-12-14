@@ -209,7 +209,7 @@ export default function FactoryFloor({
                       key={item.id}
                       className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 transition ${
                         item.is_packed
-                          ? 'bg-emerald-50 border-2 border-emerald-300'
+                          ? 'bg-green-200 border-4 border-green-600 shadow-sm'
                           : 'bg-slate-50 border-2 border-slate-200'
                       }`}
                     >

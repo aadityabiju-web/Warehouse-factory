@@ -34,9 +34,10 @@ export default function Dashboard({
   data,
   onAddPartner,
   onUpdatePO,
+  onAcceptNGShortage,
   onRefresh
 }) {
-  const { partners, pack_variants, purchase_orders, payments, settings } = data;
+  const { partners, pack_variants, purchase_orders, payments, settings, ng_orders = [] } = data;
   const [selectedPartnerId, setSelectedPartnerId] = useState('ALL');
   const [showAddPartner, setShowAddPartner] = useState(false);
   const [newPartnerName, setNewPartnerName] = useState('');
@@ -140,8 +141,44 @@ export default function Dashboard({
 
   return (
     <div className="space-y-6">
-      {/* Alert Strip: Payments, Short Lead Time, 24h Buffer */}
+      {/* Alert Strip: NG Shortages, Payments, Short Lead Time, 24h Buffer */}
       <div className="space-y-2.5">
+        {ng_orders.filter((o) => o.status === 'shortage_pending').map((o) => {
+          const ord = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
+          const ld = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+          return (
+            <div
+              key={o.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border-2 border-yellow-400 bg-yellow-50 px-4 py-3 text-sm text-slate-900"
+            >
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
+                <span>
+                  <strong>NG Vehicle Shortage ({o.order_code} • {o.vehicle_type}):</strong> Loaded{' '}
+                  <strong>{ld}</strong> of <strong>{ord}</strong>. Accept shortage to clear from factory.
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/ng"
+                  className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-amber-100"
+                >
+                  View NG
+                </Link>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onAcceptNGShortage(o);
+                    await onRefresh();
+                  }}
+                  className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-black text-slate-950 hover:bg-amber-400"
+                >
+                  Accept Shortage
+                </button>
+              </div>
+            </div>
+          );
+        })}
         {overdueLedgers.map((ledger) => (
           <div
             key={ledger.partner.id}

@@ -18,7 +18,7 @@ import {
 } from '../lib/ngProducts';
 import { exportMonthlyExcel } from '../lib/excelExport';
 
-export default function NGDashboard({ data }) {
+export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
   const { ng_orders = [], purchase_orders = [], partners = [] } = data;
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -129,7 +129,7 @@ export default function NGDashboard({ data }) {
                     )}
                   </div>
                   <div className="flex items-center gap-1.5">
-                    {o.status === 'dispatched_short' && shortage > 0 && (
+                    {(o.status === 'dispatched_short' || o.status === 'shortage_pending') && shortage > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-800">
                         <AlertTriangle className="h-3 w-3" /> Shortage: -{shortage}
                       </span>
@@ -157,7 +157,7 @@ export default function NGDashboard({ data }) {
                       <div
                         key={it.id}
                         className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs border ${
-                          o.status === 'dispatched_short' && itemShort > 0
+                          (o.status === 'dispatched_short' || o.status === 'shortage_pending') && itemShort > 0
                             ? 'bg-red-50/70 border-red-200'
                             : 'bg-slate-50 border-slate-200/70'
                         }`}
@@ -169,7 +169,7 @@ export default function NGDashboard({ data }) {
                           className={`font-extrabold whitespace-nowrap ${
                             it.loaded_qty >= it.ordered_qty
                               ? 'text-emerald-700'
-                              : o.status === 'dispatched_short'
+                              : (o.status === 'dispatched_short' || o.status === 'shortage_pending')
                               ? 'text-red-700'
                               : it.loaded_qty > 0
                               ? 'text-amber-700'
@@ -177,7 +177,7 @@ export default function NGDashboard({ data }) {
                           }`}
                         >
                           {it.loaded_qty}/{it.ordered_qty}
-                          {o.status === 'dispatched_short' && itemShort > 0 ? ` (-${itemShort})` : ''}
+                          {(o.status === 'dispatched_short' || o.status === 'shortage_pending') && itemShort > 0 ? ` (-${itemShort})` : ''}
                         </span>
                       </div>
                     );
@@ -193,23 +193,39 @@ export default function NGDashboard({ data }) {
 
   return (
     <div className="space-y-6">
-      {shortageCount > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
-            <span>
-              <strong>{shortageCount} NG Vehicle Shipment(s)</strong> went out with a shortage
-              (loaded quantity lower than requested). Check red badges below, or delete in Settings.
-            </span>
-          </div>
-          <Link
-            to="/settings"
-            className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+      {ng_orders.filter((o) => o.status === 'shortage_pending').map((o) => {
+        const ord = (o.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
+        const ld = (o.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
+        const shortQty = Math.max(0, ord - ld);
+        return (
+          <div
+            key={o.id}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-yellow-400 bg-yellow-50 px-4 py-3.5 text-sm text-slate-900 shadow-sm"
           >
-            Manage / Delete in Admin
-          </Link>
-        </div>
-      )}
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <div className="font-extrabold text-slate-950">
+                  Shortage Warning: {o.order_code} ({o.vehicle_type} Vehicle) — {shortQty} unit(s) short
+                </div>
+                <div className="text-xs text-slate-700 mt-0.5">
+                  Loaded {ld} of {ord}. Accept this shortage to clear the order from the factory screen.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await onAcceptNGShortage(o);
+                await onRefresh();
+              }}
+              className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-black text-slate-950 shadow hover:bg-amber-400"
+            >
+              Accept Shortage & Clear Factory
+            </button>
+          </div>
+        );
+      })}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

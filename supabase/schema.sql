@@ -168,7 +168,7 @@ create table if not exists ng_orders (
   order_date date not null default current_date,
   vehicle_type text not null check (vehicle_type in ('Fast', 'Super')),
   nursery_note text default '',
-  status text not null default 'pending' check (status in ('pending', 'partial', 'loaded', 'dispatched_short')),
+  status text not null default 'pending' check (status in ('pending', 'partial', 'shortage_pending', 'loaded', 'dispatched_short')),
   dispatched_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

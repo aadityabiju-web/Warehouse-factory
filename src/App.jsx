@@ -24,7 +24,8 @@ import {
   savePackVariant,
   createNGOrder,
   updateNGItemLoaded,
-  closeNGOrderWithShortage,
+  flagNGShortagePending,
+  acceptNGShortage,
   adminDeleteNGOrder,
   cleanupOldRecords
 } from './lib/dataService';
@@ -101,7 +102,7 @@ export default function App() {
             <FactoryNG
               data={data}
               onUpdateNGItemLoaded={updateNGItemLoaded}
-              onCloseNGShortage={closeNGOrderWithShortage}
+              onFlagNGShortage={flagNGShortagePending}
               onRefresh={load}
             />
           }
@@ -126,11 +127,12 @@ export default function App() {
                       data={data}
                       onAddPartner={createPartner}
                       onUpdatePO={updatePurchaseOrder}
+                      onAcceptNGShortage={acceptNGShortage}
                       onRefresh={load}
                     />
                   }
                 />
-                <Route path="/ng" element={<NGDashboard data={data} />} />
+                <Route path="/ng" element={<NGDashboard data={data} onAcceptNGShortage={acceptNGShortage} onRefresh={load} />} />
                 <Route
                   path="/upload"
                   element={

@@ -1,12 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Truck, Check, RefreshCw, Package, AlertTriangle } from 'lucide-react';
+import { Truck, Check, RefreshCw, Package, AlertTriangle, Clock } from 'lucide-react';
 import PinModal from '../components/PinModal';
 
 export default function FactoryNG({
   data,
   onUpdateNGItemLoaded,
-  onCloseNGShortage,
+  onFlagNGShortage,
   onRefresh
 }) {
   const { ng_orders = [], settings } = data;
@@ -15,6 +15,7 @@ export default function FactoryNG({
   const [pendingAction, setPendingAction] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  // Stay on Factory screen until fully loaded OR office accepts the shortage
   const activeVehicleOrders = useMemo(
     () =>
       ng_orders
@@ -56,8 +57,8 @@ export default function FactoryNG({
     if (!act) return;
     if (act.type === 'item') {
       await onUpdateNGItemLoaded(act.order, act.itemId, act.loadedQty);
-    } else if (act.type === 'close_short') {
-      await onCloseNGShortage(act.order);
+    } else if (act.type === 'flag_short') {
+      await onFlagNGShortage(act.order);
     }
     await onRefresh();
   };
@@ -67,12 +68,12 @@ export default function FactoryNG({
       <header className="sticky top-0 z-20 bg-slate-900 text-white shadow-md">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-600">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-green-600">
               <Truck className="h-7 w-7 text-white" />
             </div>
             <div>
               <h1 className="text-xl font-extrabold tracking-tight">NG VEHICLE LOADING</h1>
-              <p className="text-xs text-slate-300">Enter loaded qty & confirm with PIN</p>
+              <p className="text-xs text-slate-300">Green = Full Loaded • Yellow = Shortage</p>
             </div>
           </div>
 
@@ -110,7 +111,7 @@ export default function FactoryNG({
             onClick={() => setSelectedVehicle('Super')}
             className={`flex items-center justify-center gap-2 rounded-2xl py-3.5 text-lg font-black transition ${
               selectedVehicle === 'Super'
-                ? 'bg-brand-600 text-white shadow-lg'
+                ? 'bg-green-600 text-white shadow-lg'
                 : 'bg-slate-800 text-slate-300'
             }`}
           >
@@ -123,7 +124,7 @@ export default function FactoryNG({
       <main className="mx-auto max-w-4xl px-4 pt-5 space-y-5">
         {activeVehicleOrders.length === 0 ? (
           <div className="rounded-3xl bg-white p-12 text-center shadow-sm border border-slate-200">
-            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+            <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-green-200 text-green-700">
               <Check className="h-12 w-12 stroke-[3]" />
             </div>
             <h2 className="mt-4 text-2xl font-extrabold text-slate-900">
@@ -138,11 +139,14 @@ export default function FactoryNG({
             const totalOrdered = order.items.reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
             const totalLoaded = order.items.reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
             const hasShortage = totalLoaded < totalOrdered;
+            const awaitingApproval = order.status === 'shortage_pending';
 
             return (
               <div
                 key={order.id}
-                className="overflow-hidden rounded-3xl border-2 border-slate-200 bg-white shadow-sm"
+                className={`overflow-hidden rounded-3xl border-4 bg-white shadow-sm ${
+                  awaitingApproval ? 'border-yellow-400' : 'border-slate-200'
+                }`}
               >
                 <div
                   className={`flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-white ${
@@ -168,42 +172,76 @@ export default function FactoryNG({
                   </div>
                 </div>
 
-                <div className="divide-y divide-slate-200 p-4 space-y-3">
+                {awaitingApproval && (
+                  <div className="bg-yellow-300 px-5 py-3 text-sm font-black text-slate-950 flex items-center gap-2 border-b-2 border-yellow-500">
+                    <Clock className="h-5 w-5 shrink-0" />
+                    <span>
+                      SHORTAGE SENT TO OFFICE — Waiting for Dashboard approval to clear this order.
+                    </span>
+                  </div>
+                )}
+
+                <div className="p-4 space-y-3">
                   {order.items.map((item) => {
-                    const isComplete = Number(item.loaded_qty) >= Number(item.ordered_qty);
+                    const ordered = Number(item.ordered_qty) || 0;
+                    const loaded = Number(item.loaded_qty) || 0;
+                    const isComplete = loaded >= ordered && ordered > 0;
+                    const isShort = !isComplete && (loaded > 0 || item.pin_verified);
                     const currentInput =
                       draftQty[item.id] !== undefined
                         ? draftQty[item.id]
-                        : item.loaded_qty > 0
-                        ? item.loaded_qty
-                        : item.ordered_qty;
+                        : loaded > 0
+                        ? loaded
+                        : ordered;
 
                     return (
                       <div
                         key={item.id}
-                        className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 border-2 ${
+                        className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl p-4 transition ${
                           isComplete
-                            ? 'bg-emerald-50 border-emerald-300'
-                            : 'bg-slate-50 border-slate-200'
+                            ? 'bg-green-200 border-4 border-green-600 shadow-sm'
+                            : isShort
+                            ? 'bg-yellow-200 border-4 border-yellow-500 shadow-sm'
+                            : 'bg-slate-50 border-2 border-slate-200'
                         }`}
                       >
                         <div className="min-w-[180px] flex-1">
-                          <div className="text-xl font-black text-slate-900">
-                            {item.product_name}
-                          </div>
-                          <div className="mt-1 flex items-center gap-3 text-sm font-bold">
-                            <span className="rounded-lg bg-slate-900 px-2.5 py-0.5 text-white">
-                              NEED: {item.ordered_qty}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xl font-black text-slate-950">
+                              {item.product_name}
                             </span>
-                            <span className="text-emerald-700">
-                              LOADED: {item.loaded_qty}
+                            {isComplete && (
+                              <span className="rounded-full bg-green-600 px-3 py-0.5 text-xs font-black text-white">
+                                FULL LOADED ✓
+                              </span>
+                            )}
+                            {isShort && (
+                              <span className="rounded-full bg-yellow-500 px-3 py-0.5 text-xs font-black text-slate-950">
+                                SHORTAGE (-{ordered - loaded})
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1.5 flex items-center gap-3 text-sm font-bold">
+                            <span className="rounded-lg bg-slate-900 px-2.5 py-0.5 text-white">
+                              NEED: {ordered}
+                            </span>
+                            <span
+                              className={
+                                isComplete
+                                  ? 'text-green-900 font-black'
+                                  : isShort
+                                  ? 'text-yellow-950 font-black'
+                                  : 'text-slate-700'
+                              }
+                            >
+                              LOADED: {loaded}
                             </span>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2">
                           <div className="text-center">
-                            <label className="block text-[10px] font-extrabold uppercase text-slate-500">
+                            <label className="block text-[10px] font-extrabold uppercase text-slate-700">
                               Loaded Qty
                             </label>
                             <input
@@ -217,7 +255,7 @@ export default function FactoryNG({
                                   [item.id]: Math.max(0, parseInt(e.target.value, 10) || 0)
                                 }))
                               }
-                              className="mt-0.5 h-14 w-24 rounded-2xl border-2 border-slate-300 bg-white text-center text-2xl font-black text-slate-900"
+                              className="mt-0.5 h-14 w-24 rounded-2xl border-2 border-slate-400 bg-white text-center text-2xl font-black text-slate-900"
                             />
                           </div>
 
@@ -231,7 +269,11 @@ export default function FactoryNG({
                                 loadedQty: Number(currentInput) || 0
                               })
                             }
-                            className="mt-4 flex h-14 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-5 text-base font-black text-white shadow active:scale-95 hover:bg-emerald-700"
+                            className={`mt-4 flex h-14 items-center justify-center gap-1.5 rounded-2xl px-5 text-base font-black shadow active:scale-95 ${
+                              isComplete
+                                ? 'bg-green-700 text-white hover:bg-green-800'
+                                : 'bg-green-600 text-white hover:bg-green-700'
+                            }`}
                           >
                             <Check className="h-6 w-6 stroke-[3]" />
                             SAVE
@@ -242,21 +284,24 @@ export default function FactoryNG({
                   })}
                 </div>
 
-                {/* Allow closing/dispatching vehicle even when loaded quantity is lower */}
                 <div className="border-t border-slate-200 bg-slate-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs font-semibold text-slate-600">
-                    {hasShortage
-                      ? `Vehicle taking fewer items (${totalOrdered - totalLoaded} short)? Tap below once loaded.`
-                      : 'All items saved.'}
+                    {awaitingApproval
+                      ? 'Shortage reported. Office must accept on Dashboard before this clears.'
+                      : hasShortage
+                      ? `Vehicle taking fewer items (${totalOrdered - totalLoaded} short)? Send shortage warning to office.`
+                      : 'All items loaded.'}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setPendingAction({ type: 'close_short', order })}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 px-5 py-3.5 text-base font-black text-slate-950 shadow active:scale-95 hover:bg-amber-400"
-                  >
-                    <AlertTriangle className="h-5 w-5" />
-                    VEHICLE LEFT (MARK SHORTAGE)
-                  </button>
+                  {!awaitingApproval && hasShortage && (
+                    <button
+                      type="button"
+                      onClick={() => setPendingAction({ type: 'flag_short', order })}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-2xl bg-yellow-400 border-2 border-yellow-600 px-5 py-3.5 text-base font-black text-slate-950 shadow active:scale-95 hover:bg-yellow-300"
+                    >
+                      <AlertTriangle className="h-5 w-5" />
+                      MARK SHORTAGE (SEND TO OFFICE)
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -268,8 +313,8 @@ export default function FactoryNG({
         open={Boolean(pendingAction)}
         title="Factory Loading PIN"
         subtitle={
-          pendingAction?.type === 'close_short'
-            ? `Dispatch ${selectedVehicle} vehicle with recorded quantities`
+          pendingAction?.type === 'flag_short'
+            ? `Send ${selectedVehicle} shortage warning to office`
             : `Confirm ${pendingAction?.loadedQty ?? 0} loaded into ${selectedVehicle} vehicle`
         }
         expectedPin={settings?.factory_pin || '4321'}

@@ -542,16 +542,18 @@ export async function updateNGItemLoaded(order, itemId, loadedQty) {
   if (oErr) throw oErr;
 }
 
-export async function closeNGOrderWithShortage(order) {
+export async function flagNGShortagePending(order) {
   const now = new Date().toISOString();
   const totalOrdered = (order.items || []).reduce((s, i) => s + (Number(i.ordered_qty) || 0), 0);
   const totalLoaded = (order.items || []).reduce((s, i) => s + (Number(i.loaded_qty) || 0), 0);
-  const nextStatus = totalLoaded >= totalOrdered ? 'loaded' : 'dispatched_short';
+  const nextStatus = totalLoaded >= totalOrdered ? 'loaded' : 'shortage_pending';
 
   if (!isSupabaseConfigured) {
     const state = loadDemo();
     state.ng_orders = (state.ng_orders || []).map((o) =>
-      o.id === order.id ? { ...o, status: nextStatus, dispatched_at: now, updated_at: now } : o
+      o.id === order.id
+        ? { ...o, status: nextStatus, dispatched_at: nextStatus === 'loaded' ? now : null, updated_at: now }
+        : o
     );
     saveDemo(state);
     return;
@@ -559,7 +561,29 @@ export async function closeNGOrderWithShortage(order) {
 
   const { error } = await supabase
     .from('ng_orders')
-    .update({ status: nextStatus, dispatched_at: now, updated_at: now })
+    .update({
+      status: nextStatus,
+      dispatched_at: nextStatus === 'loaded' ? now : null,
+      updated_at: now
+    })
+    .eq('id', order.id);
+  if (error) throw error;
+}
+
+export async function acceptNGShortage(order) {
+  const now = new Date().toISOString();
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    state.ng_orders = (state.ng_orders || []).map((o) =>
+      o.id === order.id ? { ...o, status: 'dispatched_short', dispatched_at: now, updated_at: now } : o
+    );
+    saveDemo(state);
+    return;
+  }
+
+  const { error } = await supabase
+    .from('ng_orders')
+    .update({ status: 'dispatched_short', dispatched_at: now, updated_at: now })
     .eq('id', order.id);
   if (error) throw error;
 }
