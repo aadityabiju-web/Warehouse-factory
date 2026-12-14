@@ -15,7 +15,8 @@ export const NG_PRODUCTS = [
 
 export const NG_VEHICLES = [
   { id: 'Fast', label: 'Fast Vehicle', color: '#0369A1', badgeCls: 'bg-sky-600 text-white' },
-  { id: 'Super', label: 'Super Vehicle', color: '#02682F', badgeCls: 'bg-brand-600 text-white' }
+  { id: 'Super', label: 'Super Vehicle', color: '#02682F', badgeCls: 'bg-brand-600 text-white' },
+  { id: 'Porter', label: 'Porter Vehicle', color: '#7C3AED', badgeCls: 'bg-violet-600 text-white' }
 ];
 
 // Build day-by-day totals for a given YYYY-MM month across NG orders AND White-Label POs
@@ -32,6 +33,8 @@ export function buildMonthlyProductionLog(year, monthIndex, ngOrders = [], purch
     let fastLoaded = 0;
     let superOrdered = 0;
     let superLoaded = 0;
+    let porterOrdered = 0;
+    let porterLoaded = 0;
 
     for (const o of ngOrders) {
       if ((o.order_date || '').slice(0, 10) !== dateKey) continue;
@@ -43,6 +46,9 @@ export function buildMonthlyProductionLog(year, monthIndex, ngOrders = [], purch
         if (o.vehicle_type === 'Fast') {
           fastOrdered += ord;
           fastLoaded += ld;
+        } else if (o.vehicle_type === 'Porter') {
+          porterOrdered += ord;
+          porterLoaded += ld;
         } else {
           superOrdered += ord;
           superLoaded += ld;
@@ -79,6 +85,8 @@ export function buildMonthlyProductionLog(year, monthIndex, ngOrders = [], purch
       fastLoaded,
       superOrdered,
       superLoaded,
+      porterOrdered,
+      porterLoaded,
       wlGiven,
       wlMade,
       totalGiven,

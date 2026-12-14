@@ -24,6 +24,7 @@ import {
   savePackVariant,
   createNGOrder,
   updateNGItemLoaded,
+  updateNGVehicleDetails,
   flagNGShortagePending,
   acceptNGShortage,
   adminDeleteNGOrder,
@@ -132,7 +133,7 @@ export default function App() {
                     />
                   }
                 />
-                <Route path="/ng" element={<NGDashboard data={data} onAcceptNGShortage={acceptNGShortage} onRefresh={load} />} />
+                <Route path="/ng" element={<NGDashboard data={data} onAcceptNGShortage={acceptNGShortage} onUpdateNGVehicleDetails={updateNGVehicleDetails} onRefresh={load} />} />
                 <Route
                   path="/upload"
                   element={

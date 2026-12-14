@@ -15,7 +15,6 @@ export default function FactoryNG({
   const [pendingAction, setPendingAction] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Stay on Factory screen until fully loaded OR office accepts the shortage
   const activeVehicleOrders = useMemo(
     () =>
       ng_orders
@@ -29,18 +28,13 @@ export default function FactoryNG({
     [ng_orders, selectedVehicle]
   );
 
-  const fastCount = ng_orders.filter(
-    (o) =>
-      o.vehicle_type === 'Fast' &&
-      o.status !== 'loaded' &&
-      o.status !== 'dispatched_short'
-  ).length;
-  const superCount = ng_orders.filter(
-    (o) =>
-      o.vehicle_type === 'Super' &&
-      o.status !== 'loaded' &&
-      o.status !== 'dispatched_short'
-  ).length;
+  const countFor = (v) =>
+    ng_orders.filter(
+      (o) =>
+        o.vehicle_type === v &&
+        o.status !== 'loaded' &&
+        o.status !== 'dispatched_short'
+    ).length;
 
   const handleManualRefresh = async () => {
     setRefreshing(true);
@@ -95,28 +89,40 @@ export default function FactoryNG({
           </div>
         </div>
 
-        <div className="mx-auto grid max-w-4xl grid-cols-2 gap-3 px-4 pb-3">
+        {/* 3-Vehicle Switcher: FAST | SUPER | PORTER */}
+        <div className="mx-auto grid max-w-4xl grid-cols-3 gap-2.5 px-4 pb-3">
           <button
             onClick={() => setSelectedVehicle('Fast')}
-            className={`flex items-center justify-center gap-2 rounded-2xl py-3.5 text-lg font-black transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-2xl py-3.5 text-base sm:text-lg font-black transition ${
               selectedVehicle === 'Fast'
                 ? 'bg-sky-500 text-white shadow-lg'
                 : 'bg-slate-800 text-slate-300'
             }`}
           >
-            <Truck className="h-6 w-6" />
-            FAST ({fastCount})
+            <Truck className="h-5 w-5" />
+            FAST ({countFor('Fast')})
           </button>
           <button
             onClick={() => setSelectedVehicle('Super')}
-            className={`flex items-center justify-center gap-2 rounded-2xl py-3.5 text-lg font-black transition ${
+            className={`flex items-center justify-center gap-1.5 rounded-2xl py-3.5 text-base sm:text-lg font-black transition ${
               selectedVehicle === 'Super'
                 ? 'bg-green-600 text-white shadow-lg'
                 : 'bg-slate-800 text-slate-300'
             }`}
           >
-            <Truck className="h-6 w-6" />
-            SUPER ({superCount})
+            <Truck className="h-5 w-5" />
+            SUPER ({countFor('Super')})
+          </button>
+          <button
+            onClick={() => setSelectedVehicle('Porter')}
+            className={`flex items-center justify-center gap-1.5 rounded-2xl py-3.5 text-base sm:text-lg font-black transition ${
+              selectedVehicle === 'Porter'
+                ? 'bg-violet-600 text-white shadow-lg'
+                : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            <Truck className="h-5 w-5" />
+            PORTER ({countFor('Porter')})
           </button>
         </div>
       </header>
@@ -141,6 +147,13 @@ export default function FactoryNG({
             const hasShortage = totalLoaded < totalOrdered;
             const awaitingApproval = order.status === 'shortage_pending';
 
+            const headerColor =
+              selectedVehicle === 'Fast'
+                ? 'bg-sky-600'
+                : selectedVehicle === 'Porter'
+                ? 'bg-violet-600'
+                : 'bg-brand-600';
+
             return (
               <div
                 key={order.id}
@@ -149,9 +162,7 @@ export default function FactoryNG({
                 }`}
               >
                 <div
-                  className={`flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-white ${
-                    selectedVehicle === 'Fast' ? 'bg-sky-600' : 'bg-brand-600'
-                  }`}
+                  className={`flex flex-wrap items-center justify-between gap-2 px-5 py-4 text-white ${headerColor}`}
                 >
                   <div>
                     <div className="text-xs font-bold uppercase opacity-90">
@@ -169,6 +180,26 @@ export default function FactoryNG({
                       {totalLoaded} / {totalOrdered}
                     </div>
                     <div className="text-[11px] font-bold uppercase">LOADED</div>
+                  </div>
+                </div>
+
+                {/* Vehicle Number & OTP Display Box (Always shown; never blocks dispatch if blank) */}
+                <div className="grid grid-cols-2 gap-3 bg-slate-900 px-5 py-3 text-white">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Vehicle Number
+                    </div>
+                    <div className="text-lg font-black tracking-wide">
+                      {order.vehicle_number?.trim() || '— Not entered —'}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Booking / Dispatch OTP
+                    </div>
+                    <div className="text-2xl font-black tracking-widest text-amber-300">
+                      {order.dispatch_otp?.trim() || '—'}
+                    </div>
                   </div>
                 </div>
 

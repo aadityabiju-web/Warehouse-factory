@@ -112,8 +112,8 @@ export default function NGOrderPhone({ onCreateNGOrder, onRefresh }) {
             <label className="block text-xs font-extrabold uppercase tracking-wide text-slate-500">
               1. Select Vehicle
             </label>
-            <div className="grid grid-cols-2 gap-3">
-              {['Fast', 'Super'].map((v) => {
+            <div className="grid grid-cols-3 gap-2.5">
+              {['Fast', 'Super', 'Porter'].map((v) => {
                 const active = vehicle === v;
                 return (
                   <button
@@ -124,12 +124,14 @@ export default function NGOrderPhone({ onCreateNGOrder, onRefresh }) {
                       active
                         ? v === 'Fast'
                           ? 'border-sky-600 bg-sky-600 text-white shadow'
+                          : v === 'Porter'
+                          ? 'border-violet-600 bg-violet-600 text-white shadow'
                           : 'border-brand-600 bg-brand-600 text-white shadow'
                         : 'border-slate-200 bg-slate-50 text-slate-700'
                     }`}
                   >
                     <Truck className="h-6 w-6" />
-                    <span className="text-lg">{v.toUpperCase()}</span>
+                    <span className="text-base">{v.toUpperCase()}</span>
                   </button>
                 );
               })}

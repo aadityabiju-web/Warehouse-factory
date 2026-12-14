@@ -39,13 +39,15 @@ function getToday2AMTimestamp() {
   return cutoff.getTime();
 }
 
-export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
+export default function NGDashboard({ data, onAcceptNGShortage, onUpdateNGVehicleDetails, onRefresh }) {
   const { ng_orders = [], purchase_orders = [], partners = [] } = data;
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [copiedKey, setCopiedKey] = useState('');
   const [clearedIds, setClearedIds] = useState(() => loadClearedIds());
+  const [vehicleDrafts, setVehicleDrafts] = useState({});
+  const [savedVehicleId, setSavedVehicleId] = useState('');
 
   const cutoff2AM = getToday2AMTimestamp();
 
@@ -66,6 +68,10 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
   );
   const superOrders = useMemo(
     () => visibleBoardOrders.filter((o) => o.vehicle_type === 'Super'),
+    [visibleBoardOrders]
+  );
+  const porterOrders = useMemo(
+    () => visibleBoardOrders.filter((o) => o.vehicle_type === 'Porter'),
     [visibleBoardOrders]
   );
 
@@ -231,6 +237,70 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                   })}
                 </div>
 
+                {/* Optional Vehicle No. & OTP (shows on Factory screen) */}
+                <div className="flex flex-wrap items-center gap-2 rounded-xl bg-slate-50 border border-slate-200 px-3 py-2">
+                  <input
+                    type="text"
+                    placeholder="Vehicle No. (optional)"
+                    value={
+                      vehicleDrafts[o.id]?.vehicle_number !== undefined
+                        ? vehicleDrafts[o.id].vehicle_number
+                        : o.vehicle_number || ''
+                    }
+                    onChange={(e) =>
+                      setVehicleDrafts((prev) => ({
+                        ...prev,
+                        [o.id]: {
+                          vehicle_number: e.target.value,
+                          dispatch_otp:
+                            prev[o.id]?.dispatch_otp !== undefined
+                              ? prev[o.id].dispatch_otp
+                              : o.dispatch_otp || ''
+                        }
+                      }))
+                    }
+                    className="flex-1 min-w-[120px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold uppercase"
+                  />
+                  <input
+                    type="text"
+                    placeholder="OTP (optional)"
+                    value={
+                      vehicleDrafts[o.id]?.dispatch_otp !== undefined
+                        ? vehicleDrafts[o.id].dispatch_otp
+                        : o.dispatch_otp || ''
+                    }
+                    onChange={(e) =>
+                      setVehicleDrafts((prev) => ({
+                        ...prev,
+                        [o.id]: {
+                          vehicle_number:
+                            prev[o.id]?.vehicle_number !== undefined
+                              ? prev[o.id].vehicle_number
+                              : o.vehicle_number || '',
+                          dispatch_otp: e.target.value
+                        }
+                      }))
+                    }
+                    className="w-28 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold tracking-wider"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const d = vehicleDrafts[o.id] || {
+                        vehicle_number: o.vehicle_number || '',
+                        dispatch_otp: o.dispatch_otp || ''
+                      };
+                      await onUpdateNGVehicleDetails(o.id, d);
+                      setSavedVehicleId(o.id);
+                      setTimeout(() => setSavedVehicleId(''), 1800);
+                      await onRefresh();
+                    }}
+                    className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-bold text-white hover:bg-slate-800"
+                  >
+                    {savedVehicleId === o.id ? 'Saved ✓' : 'Save Details'}
+                  </button>
+                </div>
+
                 {canAcceptShortage && (
                   <div className="flex items-center justify-between gap-2 rounded-xl border border-yellow-300 bg-yellow-50 px-3 py-2">
                     <span className="text-xs font-bold text-slate-800">
@@ -341,9 +411,10 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {renderVehicleColumn('Fast Vehicle', 'bg-sky-600', fastOrders)}
         {renderVehicleColumn('Super Vehicle', 'bg-brand-600', superOrders)}
+        {renderVehicleColumn('Porter Vehicle', 'bg-violet-600', porterOrders)}
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-5">
@@ -449,6 +520,7 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                 <th className="px-3 py-2 font-semibold">Date</th>
                 <th className="px-3 py-2 font-semibold text-right">Fast (Loaded/Ord)</th>
                 <th className="px-3 py-2 font-semibold text-right">Super (Loaded/Ord)</th>
+                <th className="px-3 py-2 font-semibold text-right">Porter (Loaded/Ord)</th>
                 <th className="px-3 py-2 font-semibold text-right">White-Label (Done/Given)</th>
                 <th className="px-3 py-2 font-semibold text-right">Total Completion</th>
               </tr>
@@ -465,6 +537,9 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                     <td className="px-3 py-2 text-right font-semibold text-brand-700">
                       {d.superLoaded} / {d.superOrdered}
                     </td>
+                    <td className="px-3 py-2 text-right font-semibold text-violet-700">
+                      {d.porterLoaded || 0} / {d.porterOrdered || 0}
+                    </td>
                     <td className="px-3 py-2 text-right font-semibold text-slate-700">
                       {d.wlMade} / {d.wlGiven}
                     </td>
@@ -480,7 +555,7 @@ export default function NGDashboard({ data, onAcceptNGShortage, onRefresh }) {
                 ))}
               {monthlyDays.every((d) => d.totalGiven === 0 && d.totalMade === 0) && (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-slate-400">
+                  <td colSpan={6} className="px-3 py-6 text-center text-slate-400">
                     No loads recorded in {monthLabel} yet.
                   </td>
                 </tr>

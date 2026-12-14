@@ -643,3 +643,27 @@ export async function cleanupOldRecords(retentionDays = 60) {
     deletedNG: (delNG || []).length
   };
 }
+
+export async function updateNGVehicleDetails(orderId, { vehicle_number, dispatch_otp }) {
+  const now = new Date().toISOString();
+  if (!isSupabaseConfigured) {
+    const state = loadDemo();
+    state.ng_orders = (state.ng_orders || []).map((o) =>
+      o.id === orderId
+        ? { ...o, vehicle_number: vehicle_number || '', dispatch_otp: dispatch_otp || '', updated_at: now }
+        : o
+    );
+    saveDemo(state);
+    return;
+  }
+
+  const { error } = await supabase
+    .from('ng_orders')
+    .update({
+      vehicle_number: vehicle_number || '',
+      dispatch_otp: dispatch_otp || '',
+      updated_at: now
+    })
+    .eq('id', orderId);
+  if (error) throw error;
+}
