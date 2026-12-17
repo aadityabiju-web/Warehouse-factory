@@ -1,5 +1,5 @@
 // 100% Free, Private Client-Side PDF PO Parser
-// Tailored for Kyari/Zepto, TrustBasket/Mensa, and Blinkit Seller Hub ROs + Generic Fallback
+// Tailored for Blinkit (PO & R.O.), Kyari/Zepto, and TrustBasket/Mensa + Generic Fallback
 
 export function detectPackVariant(description = '') {
   const d = description.toLowerCase();
@@ -31,7 +31,7 @@ function normalizeDateToISO(str) {
     return `${yyyy}-${mm}-${dd}`;
   }
 
-  // Month name format: Dec. 12, 2026 or Jan 11, 2027
+  // Month name format: Dec. 12, 2026 or Nov. 28, 2026
   const months = {
     jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
     jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12'
@@ -50,6 +50,22 @@ function addDaysISO(isoDate, days) {
   if (Number.isNaN(base.getTime())) return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
   base.setDate(base.getDate() + days);
   return base.toISOString().slice(0, 10);
+}
+
+function cleanWrappedNumber(val) {
+  return parseFloat(String(val || '').replace(/\s+/g, ''));
+}
+
+function cleanWrappedDesc(raw) {
+  return raw
+    .replace(/\s+/g, ' ')
+    .replace(/Pac\s+ket/gi, 'Packet')
+    .replace(/Pa\s+ck/gi, 'Pack')
+    .replace(/P\s+ack/gi, 'Pack')
+    .replace(/Vermicom\s+post/gi, 'Vermicompost')
+    .replace(/(\d+)-\s+in-(\d+)/gi, '$1-in-$2')
+    .replace(/([a-z])\s+([a-z]{1,2}\))/gi, '$1$2')
+    .trim();
 }
 
 function parseZeptoKyari(text) {
@@ -176,10 +192,17 @@ function parseTrustBasket(text) {
 }
 
 function parseBlinkit(text) {
-  const poNo = (text.match(/R\.?O\.?\s*Number\s*:?\s*([A-Z0-9\-]+)/i) || [])[1] || '';
+  const poNo =
+    (text.match(/(?:P\.?O\.?|R\.?O\.?)\s*Number\s*:?\s*([A-Z0-9\-]+)/i) || [])[1] || '';
   const dateMatch = text.match(/Date\s*:\s*([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})/i);
   const poDate = normalizeDateToISO(dateMatch ? dateMatch[1] : '');
-  const netAmtMatch = text.match(/Net\s*amount\s*([0-9,]+\.?\d*)/i) || text.match(/Total\s*Amount\s*([0-9,]+\.?\d*)/i);
+  const deliveryMatch = text.match(
+    /PO\s*delivery\s*date\s*:\s*([A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})/i
+  );
+  const expectedDelivery = normalizeDateToISO(deliveryMatch ? deliveryMatch[1] : '');
+  const netAmtMatch =
+    text.match(/Net\s*amount\s*([0-9,]+\.?\d*)/i) ||
+    text.match(/Total\s*Amount\s*([0-9,]+\.?\d*)/i);
   const grandTotal = parseFloat(((netAmtMatch && netAmtMatch[1]) || '0').replace(/,/g, ''));
 
   const whMatch = text.match(/(BCPL\s*-\s*[^\n]+)/i);
@@ -193,21 +216,19 @@ function parseBlinkit(text) {
       ? text.slice(startIdx, endIdx > startIdx ? endIdx : text.length).replace(/\s+/g, ' ')
       : text.replace(/\s+/g, ' ');
 
-  // Blinkit row: <#> <itemCode 7-9 digits split> <hsn 6-8 digits split> <upc 11-14 digits split> <desc> <cgst> <sgst> <cess> <addt cess split> <taxAmt> <landingRate> <qty> <mrp> <totalAmt>
-  const rowRegex =
-    /\b(\d{1,2})\s+(\d{5,8}\s*\d{0,3})\s+(\d{4,6}\s*\d{2,4})\s+(\d{6,8}\s*\d{5,7})\s+(.*?)\s+(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d\.\s*\d\s*\d|\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d+)\s+(\d+\.\d{2})\s+(\d+\.\d{2})/g;
-
   const items = [];
+
+  // Format A: Blinkit Purchase Order (15 columns: # ItemCode HSN UPC Desc BasicCost IGST% CESS% AddtCess TaxAmt LandingRate Qty MRP Margin% TotalAmt)
+  const poRowRegex =
+    /\b(\d{1,3})\s+(\d{5,8}\s*\d{0,3})\s+(\d{4,6}\s*\d{2,4})\s+(\d{5,8}\s*\d{4,7}(?:\s*\d{1,3})?)\s+(.*?)\s+(\d+\.\d{1,2})\s+(\d+\.\d{1,2}|\d+\.\d\s+\d)\s+(\d+\.\d{1,2})\s+(\d\s*\.\s*\d\s*\d|\d+\.\d{1,2})\s+(\d+\.\d{1,2}|\d+\.\d\s+\d)\s+(\d+\.\d{1,2}|\d+\.\d\s+\d)\s+(\d+)\s+(\d+\.\d{1,2})\s+(\d+\.\d{1,2})\s+(\d+\.\d{1,2})/g;
+
   let m;
-  while ((m = rowRegex.exec(tableFlat)) !== null) {
+  while ((m = poRowRegex.exec(tableFlat)) !== null) {
     const sku = m[2].replace(/\s+/g, '');
-    const desc = m[5]
-      .replace(/([a-z])\s+([a-z]{1,2}\))/gi, '$1$2')
-      .replace(/\s+/g, ' ')
-      .trim();
-    const landingRate = parseFloat(m[11]);
+    const desc = cleanWrappedDesc(m[5]);
+    const landingRate = cleanWrappedNumber(m[11]);
     const qty = parseInt(m[12], 10);
-    const lineTotal = parseFloat(m[14]);
+    const lineTotal = cleanWrappedNumber(m[15]);
     items.push({
       sku_code: sku,
       product_name: desc,
@@ -218,11 +239,34 @@ function parseBlinkit(text) {
     });
   }
 
+  // Format B: Blinkit R.O. (14 columns: # ItemCode HSN UPC Desc CGST% SGST% CESS% AddtCess TaxAmt LandingRate Qty MRP TotalAmt)
+  if (items.length === 0) {
+    const roRowRegex =
+      /\b(\d{1,3})\s+(\d{5,8}\s*\d{0,3})\s+(\d{4,6}\s*\d{2,4})\s+(\d{6,8}\s*\d{5,7}(?:\s*\d{1,3})?)\s+(.*?)\s+(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d+\.\d{2})\s+(\d\s*\.\s*\d\s*\d|\d+\.\d{2})\s+(\d+\.\d{1,2})\s+(\d+\.\d{1,2}|\d+\.\d\s+\d)\s+(\d+)\s+(\d+\.\d{2})\s+(\d+\.\d{2})/g;
+
+    while ((m = roRowRegex.exec(tableFlat)) !== null) {
+      const sku = m[2].replace(/\s+/g, '');
+      const desc = cleanWrappedDesc(m[5]);
+      const landingRate = cleanWrappedNumber(m[11]);
+      const qty = parseInt(m[12], 10);
+      const lineTotal = cleanWrappedNumber(m[14]);
+      items.push({
+        sku_code: sku,
+        product_name: desc,
+        pack_variant: detectPackVariant(desc),
+        quantity: qty,
+        unit_price: Number.isNaN(landingRate) ? 0 : landingRate,
+        line_total: Number.isNaN(lineTotal) ? 0 : lineTotal
+      });
+    }
+  }
+
   return {
     detectedPartnerName: 'Blinkit',
     po_number: poNo,
     po_date: poDate || new Date().toISOString().slice(0, 10),
-    expected_dispatch_date: addDaysISO(poDate || new Date().toISOString().slice(0, 10), 7),
+    expected_dispatch_date:
+      expectedDelivery || addDaysISO(poDate || new Date().toISOString().slice(0, 10), 7),
     destination_warehouse: destination,
     total_amount: grandTotal || items.reduce((s, i) => s + i.line_total, 0),
     items
@@ -260,14 +304,19 @@ function parseGeneric(text, fileName = '') {
 
 export function parsePOText(rawText, fileName = '') {
   const upper = (rawText || '').toUpperCase();
-  if (upper.includes('ZEPTO') || upper.includes('SELECT BRANDS INTERNATIONAL') || upper.includes('KYARI')) {
-    return parseZeptoKyari(rawText);
+  // Check Blinkit first because Blinkit POs for Kyari contain "Select Brands International" / "Kyari"
+  if (
+    upper.includes('BLINK COMMERCE') ||
+    upper.includes('BLINKIT') ||
+    upper.includes('RECOMMENDED QUANTITY ORDER')
+  ) {
+    return parseBlinkit(rawText);
   }
   if (upper.includes('TRUSTBASKET') || upper.includes('MENSA BRAND TECHNOLOGIES')) {
     return parseTrustBasket(rawText);
   }
-  if (upper.includes('BLINK COMMERCE') || upper.includes('BLINKIT') || upper.includes('RECOMMENDED QUANTITY ORDER')) {
-    return parseBlinkit(rawText);
+  if (upper.includes('ZEPTO') || upper.includes('SELECT BRANDS INTERNATIONAL') || upper.includes('KYARI')) {
+    return parseZeptoKyari(rawText);
   }
   return parseGeneric(rawText, fileName);
 }
