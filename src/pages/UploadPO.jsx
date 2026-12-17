@@ -18,6 +18,43 @@ import {
   formatINR
 } from '../lib/scheduling';
 
+
+function compressImageToBase64(file, maxWidth = 1600, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => resolve(String(reader.result || '').split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
   const navigate = useNavigate();
   const { partners, pack_variants, purchase_orders, payments, settings } = data;
@@ -46,13 +83,70 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
   const handleFileChange = async (e) => {
     const selected = e.target.files?.[0];
     if (!selected) return;
+    const isImage = selected.type.startsWith('image/');
+    const isPdf = selected.type === 'application/pdf' || selected.name.toLowerCase().endsWith('.pdf');
+    if (!isImage && !isPdf) {
+      setError('Please upload a PDF or an image (JPG/PNG).');
+      return;
+    }
+
     setFile(selected);
     setParsing(true);
     setError('');
     setParseMessage('');
 
-    try {
-      const parsed = await extractAndParsePOPdf(selected);
+    let parsed = null;
+    let usedAI = false;
+
+    // 1. For PDFs, always try the local browser PDF reader first
+    if (isPdf) {
+      try {
+        const localParsed = await extractAndParsePOPdf(selected);
+        if (localParsed && localParsed.items && localParsed.items.length > 0) {
+          parsed = localParsed;
+        }
+      } catch (localErr) {
+        // Local reader failed; will fall back to AI Vision below
+      }
+    }
+
+    // 2. Resort to AI Vision ONLY if it's an image OR local PDF reader found 0 items / failed
+    if (!parsed) {
+      try {
+        let base64 = '';
+        let mimeType = selected.type;
+        if (isImage) {
+          const compressed = await compressImageToBase64(selected);
+          base64 = compressed.base64;
+          mimeType = compressed.mimeType;
+        } else {
+          base64 = await fileToBase64(selected);
+          mimeType = 'application/pdf';
+        }
+
+        const resp = await fetch('/api/parse-po', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileBase64: base64,
+            mimeType,
+            partnerNames: partners.map((p) => p.name),
+            packVariants: (pack_variants || []).map((v) => v.label || v.name || v),
+          }),
+        });
+
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data?.error || 'AI Vision failed');
+        parsed = data;
+        usedAI = true;
+      } catch (aiErr) {
+        setError(
+          `Could not read ${isImage ? 'image' : 'PDF'} automatically (${aiErr.message}). You can still fill in the details below.`
+        );
+      }
+    }
+
+    if (parsed) {
       const matchedPartner = partners.find(
         (p) => p.name.toLowerCase() === (parsed.detectedPartnerName || '').toLowerCase()
       );
@@ -65,13 +159,13 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
       if (parsed.items?.length) setItems(parsed.items);
 
       setParseMessage(
-        `Read ${parsed.items?.length || 0} product(s) from ${selected.name} (Detected: ${parsed.detectedPartnerName}). Review below before saving.`
+        `${usedAI ? 'AI Vision (fallback) read' : 'Local reader extracted'} ${parsed.items?.length || 0} product(s) from ${selected.name}${
+          parsed.detectedPartnerName ? ` (Detected: ${parsed.detectedPartnerName})` : ''
+        }. Review below before saving.`
       );
-    } catch (err) {
-      setError(`Could not read PDF automatically (${err.message}). You can still fill in the details below.`);
-    } finally {
-      setParsing(false);
     }
+
+    setParsing(false);
   };
 
   const standardLead = settings?.standard_lead_days || 7;
@@ -165,14 +259,14 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
       <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-600/40 bg-brand-50/40 p-8 text-center transition hover:bg-brand-50">
         <FileUp className="h-10 w-10 text-brand-600" />
         <span className="mt-2 text-base font-bold text-slate-900">
-          {parsing ? 'Reading PDF...' : file ? file.name : 'Click to upload PO PDF'}
+          {parsing ? 'Reading PDF...' : file ? file.name : 'Click to upload PO (PDF or Photo)'}
         </span>
         <span className="mt-1 text-xs text-slate-500">
-          Supports digital PDFs — you can edit every extracted field before saving
+          Supports Blinkit/Zepto/Kyari PDFs & PO photos via AI Vision — edit any field before saving
         </span>
         <input
           type="file"
-          accept="application/pdf"
+          accept="application/pdf,image/*"
           onChange={handleFileChange}
           className="hidden"
         />
