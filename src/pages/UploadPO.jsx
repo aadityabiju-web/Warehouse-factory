@@ -7,7 +7,8 @@ import {
   Plus,
   Trash2,
   Clock,
-  IndianRupee
+  IndianRupee,
+  Lock
 } from 'lucide-react';
 import { extractAndParsePOPdf } from '../lib/poParser';
 import {
@@ -18,6 +19,45 @@ import {
   formatINR
 } from '../lib/scheduling';
 
+
+function compressImageToBase64(file, maxWidth = 1600, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file'));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', quality);
+        resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => resolve(String(reader.result || '').split(',')[1]);
+    reader.readAsDataURL(file);
+  });
+}
+
+const UPLOAD_PIN = import.meta.env.VITE_APP_PIN || '4321';
+
 export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
   const navigate = useNavigate();
   const { partners, pack_variants, purchase_orders, payments, settings } = data;
@@ -27,6 +67,9 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
   const [parseMessage, setParseMessage] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [showCodeModal, setShowCodeModal] = useState(false);
+  const [codeInput, setCodeInput] = useState('');
+  const [codeError, setCodeError] = useState('');
 
   const today = new Date().toISOString().slice(0, 10);
   const plus7 = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
@@ -46,13 +89,70 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
   const handleFileChange = async (e) => {
     const selected = e.target.files?.[0];
     if (!selected) return;
+    const isImage = selected.type.startsWith('image/');
+    const isPdf = selected.type === 'application/pdf' || selected.name.toLowerCase().endsWith('.pdf');
+    if (!isImage && !isPdf) {
+      setError('Please upload a PDF or an image (JPG/PNG).');
+      return;
+    }
+
     setFile(selected);
     setParsing(true);
     setError('');
     setParseMessage('');
 
-    try {
-      const parsed = await extractAndParsePOPdf(selected);
+    let parsed = null;
+    let usedAI = false;
+
+    // 1. For PDFs, always try the local browser PDF reader first
+    if (isPdf) {
+      try {
+        const localParsed = await extractAndParsePOPdf(selected);
+        if (localParsed && localParsed.items && localParsed.items.length > 0) {
+          parsed = localParsed;
+        }
+      } catch (localErr) {
+        // Local reader failed; will fall back to AI Vision below
+      }
+    }
+
+    // 2. Resort to AI Vision ONLY if it's an image OR local PDF reader found 0 items / failed
+    if (!parsed) {
+      try {
+        let base64 = '';
+        let mimeType = selected.type;
+        if (isImage) {
+          const compressed = await compressImageToBase64(selected);
+          base64 = compressed.base64;
+          mimeType = compressed.mimeType;
+        } else {
+          base64 = await fileToBase64(selected);
+          mimeType = 'application/pdf';
+        }
+
+        const resp = await fetch('/api/parse-po', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fileBase64: base64,
+            mimeType,
+            partnerNames: partners.map((p) => p.name),
+            packVariants: (pack_variants || []).map((v) => v.label || v.name || v),
+          }),
+        });
+
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data?.error || 'AI Vision failed');
+        parsed = data;
+        usedAI = true;
+      } catch (aiErr) {
+        setError(
+          `Could not read ${isImage ? 'image' : 'PDF'} automatically (${aiErr.message}). You can still fill in the details below.`
+        );
+      }
+    }
+
+    if (parsed) {
       const matchedPartner = partners.find(
         (p) => p.name.toLowerCase() === (parsed.detectedPartnerName || '').toLowerCase()
       );
@@ -65,13 +165,13 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
       if (parsed.items?.length) setItems(parsed.items);
 
       setParseMessage(
-        `Read ${parsed.items?.length || 0} product(s) from ${selected.name} (Detected: ${parsed.detectedPartnerName}). Review below before saving.`
+        `${usedAI ? 'AI Vision (fallback) read' : 'Local reader extracted'} ${parsed.items?.length || 0} product(s) from ${selected.name}${
+          parsed.detectedPartnerName ? ` (Detected: ${parsed.detectedPartnerName})` : ''
+        }. Review below before saving.`
       );
-    } catch (err) {
-      setError(`Could not read PDF automatically (${err.message}). You can still fill in the details below.`);
-    } finally {
-      setParsing(false);
     }
+
+    setParsing(false);
   };
 
   const standardLead = settings?.standard_lead_days || 7;
@@ -107,12 +207,28 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
     );
   };
 
-  const handleSave = async (e) => {
+  const handleSave = (e) => {
     e.preventDefault();
     if (!poNumber.trim() || !partnerId) {
       setError('Please select a partner and enter a PO Number.');
       return;
     }
+    setError('');
+    setCodeInput('');
+    setCodeError('');
+    setShowCodeModal(true);
+  };
+
+  const confirmAndSavePO = async (e) => {
+    e.preventDefault();
+    if (codeInput.trim() !== UPLOAD_PIN) {
+      setCodeError('Incorrect confirmation code. Try again.');
+      setCodeInput('');
+      return;
+    }
+    setShowCodeModal(false);
+    setCodeInput('');
+    setCodeError('');
     setSaving(true);
     setError('');
     try {
@@ -165,14 +281,14 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
       <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-brand-600/40 bg-brand-50/40 p-8 text-center transition hover:bg-brand-50">
         <FileUp className="h-10 w-10 text-brand-600" />
         <span className="mt-2 text-base font-bold text-slate-900">
-          {parsing ? 'Reading PDF...' : file ? file.name : 'Click to upload PO PDF'}
+          {parsing ? 'Reading PDF...' : file ? file.name : 'Click to upload PO (PDF or Photo)'}
         </span>
         <span className="mt-1 text-xs text-slate-500">
-          Supports digital PDFs — you can edit every extracted field before saving
+          Supports Blinkit/Zepto/Kyari PDFs & PO photos via AI Vision — edit any field before saving
         </span>
         <input
           type="file"
-          accept="application/pdf"
+          accept="application/pdf,image/*"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -441,6 +557,50 @@ export default function UploadPO({ data, onCreatePO, onUploadPdf, onRefresh }) {
           </button>
         </div>
       </form>
+      {showCodeModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <form
+            onSubmit={confirmAndSavePO}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <Lock className="h-6 w-6" />
+            </div>
+            <h3 className="text-lg font-bold text-slate-900">Confirm PO Upload</h3>
+            <p className="mt-1 mb-4 text-xs text-slate-500">
+              Enter the 4-digit confirmation code to save PO <strong>{poNumber}</strong>.
+            </p>
+            <input
+              type="password"
+              maxLength={6}
+              value={codeInput}
+              onChange={(e) => setCodeInput(e.target.value)}
+              placeholder="Enter Code"
+              className="mb-2 w-full rounded-xl border border-slate-300 bg-slate-50 py-2.5 text-center text-xl font-bold tracking-[0.5em] text-slate-900 focus:border-emerald-600 focus:outline-none"
+              autoFocus
+            />
+            {codeError && (
+              <p className="mb-3 text-xs font-medium text-red-600">{codeError}</p>
+            )}
+            <div className="mt-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCodeModal(false)}
+                className="flex-1 rounded-xl bg-slate-100 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="flex-1 rounded-xl bg-emerald-700 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
+              >
+                Confirm &amp; Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
+
